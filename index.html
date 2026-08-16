@@ -1,0 +1,900 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ASCII Ocean Demo</title>
+  <style>
+    body, html {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #0b0f19;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+    }
+    svg {
+      width: 100vw;
+      height: 100vh;
+      display: block;
+    }
+  </style>
+</head>
+<body>
+
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 480" width="100%" height="100%" id="ascii-ocean" style="background-color: #0b0f19; cursor: crosshair; user-select: none; touch-action: none;">
+  <defs>
+    <filter id="glow-subtle" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="1.2" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+  </defs>
+
+  <style>
+    .ascii-font { font-family: 'Courier New', Courier, monospace; font-weight: bold; white-space: pre; }
+    .fish-base { fill: #58a6ff; font-size: 13px; filter: url(#glow-subtle); }
+    .bubble-elem { fill: #79c0ff; font-size: 12px; }
+    .trail-elem { fill: #388bfd; font-size: 10px; }
+    .plant-base { font-size: 13px; font-weight: bold; }
+    .binary-elem { fill: #3fb950; font-size: 11px; }
+    .hud-text { fill: #58a6ff; font-size: 13px; letter-spacing: 2px; opacity: 0; transition: opacity 0.4s ease; }
+    .ripple-circle { fill: none; stroke: #388bfd; stroke-width: 1.5; opacity: 0; }
+    .moon-elem { fill: #f0e68c; font-size: 14px; opacity: 0; transition: opacity 2s ease; }
+  </style>
+
+  <rect id="bg-sky" width="100%" height="100%" fill="rgba(0,0,0,0)" />
+  <text id="moon" x="820" y="50" class="ascii-font moon-elem"> ( ) </text>
+
+  <g id="layer-bg-particles" class="ascii-font"></g>
+  <g id="layer-plants-back" class="ascii-font plant-base"></g>
+  <g id="layer-mid-particles" class="ascii-font"></g>
+  <g id="layer-trail" class="ascii-font"></g>
+  <g id="layer-plants-front" class="ascii-font plant-base"></g>
+  
+  <ellipse id="water-ripple" cx="0" cy="0" rx="0" ry="0" class="ripple-circle" />
+  <g id="layer-binary" class="ascii-font binary-elem"></g>
+  <g id="layer-food" class="ascii-font"></g>
+  <g id="layer-bubbles" class="ascii-font bubble-elem"></g>
+  <g id="layer-fg-particles" class="ascii-font"></g>
+
+  <text id="hud-banner" x="450" y="40" text-anchor="middle" class="ascii-font hud-text"></text>
+
+  <g id="fish-rig" class="ascii-font fish-base">
+    <text id="fish-l0" x="0" y="0">|\   \\\\__</text>
+    <text id="fish-l1" x="0" y="14">| \_/    o \</text>
+    <text id="fish-l2" x="0" y="28">&gt; _   (( &lt;_</text>
+    <text id="fish-l3" x="0" y="42">| / \__+___/</text>
+    <text id="fish-l4" x="0" y="56">|/     |/</text>
+  </g>
+
+  <script type="text/javascript">
+  <![CDATA[
+  (function() {
+    'use strict';
+
+    const svg = document.getElementById('ascii-ocean');
+    const fishRig = document.getElementById('fish-rig');
+    const hudBanner = document.getElementById('hud-banner');
+    const bgSky = document.getElementById('bg-sky');
+    const moon = document.getElementById('moon');
+    const waterRipple = document.getElementById('water-ripple');
+
+    const layerBg = document.getElementById('layer-bg-particles');
+    const layerMid = document.getElementById('layer-mid-particles');
+    const layerFg = document.getElementById('layer-fg-particles');
+    const layerPlantsBack = document.getElementById('layer-plants-back');
+    const layerPlantsFront = document.getElementById('layer-plants-front');
+    const layerTrail = document.getElementById('layer-trail');
+    const layerBinary = document.getElementById('layer-binary');
+    const layerFood = document.getElementById('layer-food');
+    const layerBubbles = document.getElementById('layer-bubbles');
+
+    const WIDTH = 900;
+    const HEIGHT = 480;
+    const BOUNDS = { minX: 70, maxX: 770, minY: 65, maxY: 385 };
+
+    const FISH_WIDTH = 110;
+    const MOUTH_LOCAL_X = 95;
+    const MOUTH_LOCAL_Y = 28;
+    const CENTER_LOCAL_X = 55;
+    const CENTER_LOCAL_Y = 28;
+
+    const FOOD_LIFETIME = 8000;
+
+    const OceanEnv = {
+      bgParticles: [],
+      midParticles: [],
+      fgParticles: [],
+      plants: [],
+      dayCycle: 0,
+      currentIntensity: 0.12,
+
+      init() {
+        const plantGlyphs = ['|/', '\\|', '/|\\', '~/|', '|\\~', '||'];
+        for (let x = 20; x < WIDTH - 20; x += 32) {
+          const isFront = (x % 64 === 0);
+          const parent = isFront ? layerPlantsFront : layerPlantsBack;
+          const color = isFront ? '#2ea043' : '#196c2e';
+          const opacity = isFront ? '0.75' : '0.4';
+          const depth = Math.floor(Math.random() * 3) + (isFront ? 3 : 2);
+
+          for (let d = 0; d < depth; d++) {
+            const txt = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+            txt.setAttribute('fill', color);
+            txt.setAttribute('opacity', opacity);
+            txt.textContent = plantGlyphs[(x + d) % plantGlyphs.length];
+            parent.appendChild(txt);
+            this.plants.push({
+              el: txt,
+              baseX: x + Math.sin(d) * 4,
+              baseY: HEIGHT - 12 - (d * 14),
+              depth: d,
+              isFront: isFront
+            });
+          }
+        }
+
+        const createParticles = (layer, count, speed, size, glyphs, opacity, arr) => {
+          for (let i = 0; i < count; i++) {
+            const txt = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+            txt.textContent = glyphs[Math.floor(Math.random() * glyphs.length)];
+            txt.setAttribute('fill', '#58a6ff');
+            txt.setAttribute('font-size', size);
+            txt.setAttribute('opacity', opacity);
+            layer.appendChild(txt);
+            arr.push({
+              el: txt,
+              x: Math.random() * WIDTH,
+              y: Math.random() * (HEIGHT - 70),
+              speed: speed * (0.8 + Math.random() * 0.4),
+              wave: Math.random() * Math.PI * 2
+            });
+          }
+        };
+
+        createParticles(layerBg, 14, 0.15, '9px', ['.', '·'], '0.2', this.bgParticles);
+        createParticles(layerMid, 12, 0.35, '11px', ['~', '≈', '·'], '0.4', this.midParticles);
+        createParticles(layerFg, 8, 0.55, '13px', ['°', '≈'], '0.65', this.fgParticles);
+      },
+
+      update(time) {
+        this.dayCycle += 0.0003;
+        const normCycle = (Math.sin(this.dayCycle) + 1) / 2;
+        const nightDarkness = normCycle * 0.65;
+        bgSky.setAttribute('fill', `rgba(2, 6, 23, ${nightDarkness})`);
+        moon.style.opacity = Math.max(0, (normCycle - 0.5) * 2);
+
+        const currentForce = Math.sin(time * 0.001) * 0.08 + this.currentIntensity;
+
+        const updateLayer = (arr) => {
+          for (let p of arr) {
+            p.x += p.speed + currentForce;
+            p.wave += 0.02;
+            if (p.x > WIDTH + 30) p.x = -30;
+            p.el.setAttribute('x', p.x);
+            p.el.setAttribute('y', p.y + Math.sin(p.wave) * 3);
+          }
+        };
+
+        updateLayer(this.bgParticles);
+        updateLayer(this.midParticles);
+        updateLayer(this.fgParticles);
+
+        for (let pl of this.plants) {
+          const swaySpeed = pl.isFront ? 0.0025 : 0.0015;
+          const sway = Math.sin(time * swaySpeed + pl.depth + pl.baseX) * (pl.depth * 2);
+          pl.el.setAttribute('x', pl.baseX + sway);
+          pl.el.setAttribute('y', pl.baseY);
+        }
+      }
+    };
+
+    const BubblePool = {
+      pool: [],
+      max: 30,
+
+      init() {
+        for (let i = 0; i < this.max; i++) {
+          const txt = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+          txt.setAttribute('class', 'bubble-elem');
+          txt.style.display = 'none';
+          layerBubbles.appendChild(txt);
+          this.pool.push({ el: txt, active: false, x: 0, y: 0, vx: 0, vy: 0, alpha: 0, wave: 0, waveSpeed: 0.05 });
+        }
+      },
+
+      spawn(x, y, vx = 0, vy = 0, isBurst = false) {
+        const b = this.pool.find(item => !item.active);
+        if (!b) return;
+        b.active = true;
+        b.x = x;
+        b.y = y;
+        b.alpha = 0.9;
+        b.wave = Math.random() * Math.PI;
+        b.waveSpeed = 0.03 + Math.random() * 0.04;
+        b.el.textContent = Math.random() > 0.4 ? 'o' : (Math.random() > 0.5 ? '°' : 'O');
+        b.el.style.display = 'block';
+
+        if (isBurst) {
+          b.vx = vx;
+          b.vy = vy;
+        } else {
+          b.vx = (Math.random() - 0.5) * 0.5;
+          b.vy = -(0.8 + Math.random() * 0.9);
+        }
+      },
+
+      burst(x, y, count = 8, power = 3) {
+        for (let i = 0; i < count; i++) {
+          const angle = (i / count) * Math.PI * 2 + (Math.random() * 0.5);
+          const spd = (1 + Math.random() * power);
+          this.spawn(x, y, Math.cos(angle) * spd, Math.sin(angle) * spd - 1, true);
+        }
+      },
+
+      update() {
+        for (let b of this.pool) {
+          if (!b.active) continue;
+          b.wave += b.waveSpeed;
+          b.x += b.vx + Math.sin(b.wave) * 0.45;
+          b.y += b.vy;
+          b.alpha -= 0.008;
+
+          b.el.setAttribute('x', b.x);
+          b.el.setAttribute('y', b.y);
+          b.el.style.opacity = Math.max(0, b.alpha);
+
+          if (b.alpha <= 0 || b.y < 15) {
+            b.active = false;
+            b.el.style.display = 'none';
+          }
+        }
+      }
+    };
+
+    const TrailPool = {
+      pool: [],
+      max: 20,
+
+      init() {
+        for (let i = 0; i < this.max; i++) {
+          const txt = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+          txt.setAttribute('class', 'trail-elem');
+          txt.style.display = 'none';
+          layerTrail.appendChild(txt);
+          this.pool.push({ el: txt, active: false, x: 0, y: 0, alpha: 0 });
+        }
+      },
+
+      spawn(x, y) {
+        const t = this.pool.find(item => !item.active);
+        if (!t) return;
+        t.active = true;
+        t.x = x;
+        t.y = y;
+        t.alpha = 0.5;
+        t.el.textContent = ['.', '·', '°'][Math.floor(Math.random() * 3)];
+        t.el.style.display = 'block';
+      },
+
+      update() {
+        for (let t of this.pool) {
+          if (!t.active) continue;
+          t.alpha -= 0.025;
+          t.el.setAttribute('x', t.x);
+          t.el.setAttribute('y', t.y);
+          t.el.style.opacity = Math.max(0, t.alpha);
+          if (t.alpha <= 0) {
+            t.active = false;
+            t.el.style.display = 'none';
+          }
+        }
+      }
+    };
+
+    const FoodSystem = {
+      food: null,
+      types: [
+        { char: '%', type: 'normal', color: '#7ee787', weight: 15 },
+        { char: '^', type: 'normal', color: '#58a6ff', weight: 15 },
+        { char: '&', type: 'special', color: '#a371f7', weight: 12 },
+        { char: '*', type: 'rare', color: '#f0883e', weight: 15 },
+        { char: '#', type: 'special', color: '#ff7b72', weight: 13 },
+        { char: '@', type: 'rare', color: '#79c0ff', weight: 12 },
+        { char: '$', type: 'treasure', color: '#f1e05a', weight: 8 },
+        { char: '!', type: 'turbo', color: '#ff5c57', weight: 10 }
+      ],
+
+      init() {
+        const txt = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+        txt.setAttribute('font-size', '16px');
+        txt.setAttribute('font-weight', '900');
+        txt.setAttribute('filter', 'url(#glow-subtle)');
+        txt.setAttribute('text-anchor', 'middle');
+        txt.setAttribute('dominant-baseline', 'central');
+        txt.style.display = 'none';
+        layerFood.appendChild(txt);
+
+        this.food = {
+          el: txt,
+          active: false,
+          x: 0,
+          y: 0,
+          vy: 0,
+          sway: 0,
+          type: 'normal',
+          color: '#e3b341',
+          scale: 1,
+          alpha: 1,
+          isBeingEaten: false,
+          spawnTime: 0
+        };
+      },
+
+      spawn(x, y) {
+        this.clear();
+
+        let rand = Math.random() * 100;
+        let selected = this.types[0];
+        for (let t of this.types) {
+          if (rand < t.weight) { selected = t; break; }
+          rand -= t.weight;
+        }
+
+        const f = this.food;
+        f.active = true;
+        f.x = x;
+        f.y = y;
+        f.vy = 0.4 + Math.random() * 0.2;
+        f.sway = Math.random() * Math.PI;
+        f.type = selected.type;
+        f.color = selected.color;
+        f.scale = 1;
+        f.alpha = 1;
+        f.isBeingEaten = false;
+        f.spawnTime = performance.now();
+
+        f.el.textContent = selected.char;
+        f.el.setAttribute('fill', selected.color);
+        f.el.style.display = 'block';
+      },
+
+      clear() {
+        if (this.food && this.food.active) {
+          this.food.active = false;
+          this.food.el.style.display = 'none';
+        }
+      },
+
+      update(now) {
+        const f = this.food;
+        if (!f || !f.active) return;
+
+        const elapsed = now - f.spawnTime;
+
+        if (!f.isBeingEaten) {
+          if (elapsed >= FOOD_LIFETIME) {
+            this.clear();
+            return;
+          }
+
+          if (elapsed > FOOD_LIFETIME - 1000) {
+            f.alpha = (FOOD_LIFETIME - elapsed) / 1000;
+          } else {
+            f.alpha = 1;
+          }
+
+          f.sway += 0.04;
+          f.x += Math.sin(f.sway) * 0.35;
+          if (f.y < HEIGHT - 25) {
+            f.y += f.vy;
+          }
+        } else {
+          f.scale -= 0.1;
+          f.alpha -= 0.1;
+          if (f.alpha <= 0 || f.scale <= 0) {
+            this.clear();
+            return;
+          }
+        }
+
+        f.el.setAttribute('x', f.x);
+        f.el.setAttribute('y', f.y);
+        f.el.setAttribute('transform', `translate(${f.x}, ${f.y}) scale(${Math.max(0, f.scale)}) translate(${-f.x}, ${-f.y})`);
+        f.el.style.opacity = Math.max(0, f.alpha);
+      },
+
+      getActive() {
+        if (this.food && this.food.active && !this.food.isBeingEaten) {
+          return this.food;
+        }
+        return null;
+      }
+    };
+
+    const Fish = {
+      x: 350,
+      y: 220,
+      vx: 0,
+      vy: 0,
+      ax: 0,
+      ay: 0,
+      scaleX: 1,
+      targetScaleX: 1,
+      angle: 0,
+
+      maxSpeed: 2.2,
+      maxForce: 0.065,
+      friction: 0.94,
+
+      mood: 'IDLE',
+      hungerLevel: 0,
+      dashTimer: 0,
+
+      targetX: 400,
+      targetY: 220,
+      wanderAngle: 0,
+      pauseTimer: 0,
+
+      tailFrames: [
+        [
+          "|\\   \\\\__",
+          "| \\_/    o \\",
+          "> _   (( <_",
+          "| / \\__+___/",
+          "|/     |/"
+        ],
+        [
+          "/|   //__",
+          "/ \\_/    o \\",
+          "> _   (( <_",
+          "\\ \\ \\__+___/",
+          " \\|    \\|"
+        ],
+        [
+          "||   ||__",
+          "| \\_/    o \\",
+          "> _   (( <_",
+          "| / \\__+___/",
+          "||     ||"
+        ]
+      ],
+      frameIdx: 0,
+      animAccumulator: 0,
+
+      init() {
+        this.wanderAngle = Math.random() * Math.PI * 2;
+      },
+
+      getMouthPos() {
+        const isFacingRight = this.scaleX > 0;
+        const localX = isFacingRight ? MOUTH_LOCAL_X : (FISH_WIDTH - MOUTH_LOCAL_X);
+        return {
+          x: this.x + localX,
+          y: this.y + MOUTH_LOCAL_Y
+        };
+      },
+
+      getCenterPos() {
+        return {
+          x: this.x + CENTER_LOCAL_X,
+          y: this.y + CENTER_LOCAL_Y
+        };
+      },
+
+      applyAsciiFrame() {
+        const frame = this.tailFrames[this.frameIdx];
+        for (let i = 0; i < 5; i++) {
+          const lineEl = document.getElementById(`fish-l${i}`);
+          lineEl.textContent = frame[i];
+        }
+      },
+
+      applyForce(fx, fy) {
+        this.ax += fx;
+        this.ay += fy;
+      },
+
+      seek(tx, ty, weight = 1, useMouth = false) {
+        const origin = useMouth ? this.getMouthPos() : this.getCenterPos();
+        let dx = tx - origin.x;
+        let dy = ty - origin.y;
+        const d = Math.hypot(dx, dy);
+
+        if (d > 0) {
+          dx = (dx / d) * this.maxSpeed;
+          dy = (dy / d) * this.maxSpeed;
+          const steerX = (dx - this.vx) * this.maxForce * weight;
+          const steerY = (dy - this.vy) * this.maxForce * weight;
+          this.applyForce(steerX, steerY);
+        }
+      },
+
+      flee(tx, ty, weight = 1.5) {
+        const center = this.getCenterPos();
+        let dx = center.x - tx;
+        let dy = center.y - ty;
+        const d = Math.hypot(dx, dy);
+
+        if (d < 130 && d > 0) {
+          dx = (dx / d) * (this.maxSpeed * 1.8);
+          dy = (dy / d) * (this.maxSpeed * 1.8);
+          const steerX = (dx - this.vx) * this.maxForce * weight;
+          const steerY = (dy - this.vy) * this.maxForce * weight;
+          this.applyForce(steerX, steerY);
+        }
+      },
+
+      triggerDash() {
+        this.dashTimer = 45;
+        this.mood = 'HAPPY';
+        const mouth = this.getMouthPos();
+        BubblePool.burst(mouth.x, mouth.y, 12, 4);
+
+        const currentSpeed = Math.hypot(this.vx, this.vy) || 1;
+        this.vx = (this.vx / currentSpeed) * 6;
+        this.vy = (this.vy / currentSpeed) * 3;
+      },
+
+      update(mouse) {
+        this.hungerLevel++;
+        if (this.hungerLevel > 400 && this.mood !== 'SCARED') this.mood = 'HUNGRY';
+
+        const center = this.getCenterPos();
+        const distToMouse = Math.hypot(center.x - mouse.x, center.y - mouse.y);
+
+        if (mouse.inside && distToMouse < 85) {
+          this.mood = 'SCARED';
+          this.flee(mouse.x, mouse.y, 2.5);
+        } else if (this.dashTimer > 0) {
+          this.dashTimer--;
+        } else {
+          const targetFood = FoodSystem.getActive();
+
+          if (targetFood) {
+            this.mood = 'CURIOUS';
+            this.seek(targetFood.x, targetFood.y, 1.8, true);
+
+            const mouth = this.getMouthPos();
+            const distToMouth = Math.hypot(mouth.x - targetFood.x, mouth.y - targetFood.y);
+            if (distToMouth < 30 && !targetFood.isBeingEaten) {
+              targetFood.isBeingEaten = true;
+              this.eatReward(targetFood);
+            }
+          } else {
+            if (this.pauseTimer > 0) {
+              this.pauseTimer--;
+              this.mood = 'IDLE';
+            } else {
+              this.wanderAngle += (Math.random() - 0.5) * 0.35;
+              const wanderRadius = 60;
+              const wanderDist = 90;
+              const circleCenterX = (this.vx || 1) * wanderDist;
+              const circleCenterY = this.vy * wanderDist;
+
+              const targetX = center.x + circleCenterX + Math.cos(this.wanderAngle) * wanderRadius;
+              const targetY = center.y + circleCenterY + Math.sin(this.wanderAngle) * wanderRadius;
+
+              this.seek(targetX, targetY, 0.7);
+
+              if (Math.random() < 0.005) {
+                this.pauseTimer = 30 + Math.random() * 50;
+              }
+            }
+          }
+        }
+
+        const margin = 80;
+        if (this.x < BOUNDS.minX + margin) this.applyForce(this.maxForce * 1.5, 0);
+        if (this.x > BOUNDS.maxX - margin) this.applyForce(-this.maxForce * 1.5, 0);
+        if (this.y < BOUNDS.minY + margin) this.applyForce(0, this.maxForce * 1.5);
+        if (this.y > BOUNDS.maxY - margin) this.applyForce(0, -this.maxForce * 1.5);
+
+        this.vx += this.ax;
+        this.vy += this.ay;
+        this.vx *= this.friction;
+        this.vy *= this.friction;
+
+        let currentMax = this.maxSpeed;
+        if (this.dashTimer > 0) currentMax = 5.5;
+        else if (this.mood === 'SCARED') currentMax = 3.5;
+        else if (this.mood === 'IDLE') currentMax = 1.2;
+
+        const currentSpd = Math.hypot(this.vx, this.vy);
+        if (currentSpd > currentMax) {
+          this.vx = (this.vx / currentSpd) * currentMax;
+          this.vy = (this.vy / currentSpd) * currentMax;
+        }
+
+        this.x += this.vx;
+        this.y += this.vy;
+        this.ax = 0;
+        this.ay = 0;
+
+        this.x = Math.max(BOUNDS.minX, Math.min(BOUNDS.maxX, this.x));
+        this.y = Math.max(BOUNDS.minY, Math.min(BOUNDS.maxY, this.y));
+
+        if (this.vx > 0.15) this.targetScaleX = 1;
+        else if (this.vx < -0.15) this.targetScaleX = -1;
+
+        this.scaleX += (this.targetScaleX - this.scaleX) * 0.18;
+        this.angle = Math.max(-12, Math.min(12, this.vy * 4));
+
+        const speedRatio = Math.max(0.4, currentSpd / this.maxSpeed);
+        this.animAccumulator += speedRatio;
+        if (this.animAccumulator > 7) {
+          this.frameIdx = (this.frameIdx + 1) % this.tailFrames.length;
+          this.applyAsciiFrame();
+          this.animAccumulator = 0;
+        }
+
+        if (Math.random() < 0.025) {
+          const mouth = this.getMouthPos();
+          BubblePool.spawn(mouth.x, mouth.y);
+        }
+        if (currentSpd > 1.8) {
+          const isFacingRight = this.scaleX > 0;
+          const tailX = isFacingRight ? (this.x + 10) : (this.x + FISH_WIDTH - 10);
+          TrailPool.spawn(tailX, this.y + CENTER_LOCAL_Y);
+        }
+      },
+
+      render() {
+        const bobbing = Math.sin(Date.now() * 0.0035) * 2.5;
+        const pivotX = CENTER_LOCAL_X;
+        const pivotY = CENTER_LOCAL_Y;
+
+        fishRig.setAttribute(
+          'transform',
+          `translate(${this.x + pivotX}, ${this.y + pivotY + bobbing}) rotate(${this.angle}) scale(${this.scaleX}, 1) translate(${-pivotX}, ${-pivotY})`
+        );
+      },
+
+      eatReward(food) {
+        const mouth = this.getMouthPos();
+        this.hungerLevel = 0;
+        this.mood = 'HAPPY';
+        this.pauseTimer = 0;
+
+        const forwardDir = this.scaleX > 0 ? 1 : -1;
+        this.vx = forwardDir * (1.8 + Math.random() * 0.8);
+        this.vy = (Math.random() - 0.5) * 1.2;
+        this.wanderAngle = Math.atan2(this.vy, this.vx);
+
+        if (food.type === 'normal') {
+          BubblePool.burst(mouth.x, mouth.y, 6, 2);
+        } else if (food.type === 'rare') {
+          BubblePool.burst(mouth.x, mouth.y, 10, 3.5);
+          this.triggerDash();
+        } else if (food.type === 'special') {
+          BubblePool.burst(mouth.x, mouth.y, 18, 4.5);
+        } else if (food.type === 'turbo') {
+          BubblePool.burst(mouth.x, mouth.y, 14, 4);
+          this.triggerDash();
+          EasterEggs.showHUD(">> CRITICAL HIT / TURBO CHARGE! <<", "#ff5c57");
+        } else if (food.type === 'treasure') {
+          BubblePool.burst(mouth.x, mouth.y, 22, 5);
+          EasterEggs.showHUD(">> TREASURE DISCOVERED: +250 EXP <<", "#f1e05a");
+        }
+      }
+    };
+
+    const EasterEggs = {
+      keyBuffer: '',
+      binaryActive: false,
+      binaryPool: [],
+
+      init() {
+        for (let i = 0; i < 35; i++) {
+          const txt = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+          txt.textContent = Math.random() > 0.5 ? '1' : '0';
+          txt.style.display = 'none';
+          layerBinary.appendChild(txt);
+          this.binaryPool.push({ el: txt, active: false, x: 0, y: 0, speed: 1 });
+        }
+
+        window.addEventListener('keydown', (e) => {
+          const key = e.key.toUpperCase();
+          this.keyBuffer = (this.keyBuffer + key).slice(-8);
+
+          if (key === '0' || key === '1') {
+            this.spawnBit(key);
+          }
+          if (this.keyBuffer.includes('0101')) {
+            this.triggerBinaryOcean();
+          }
+          if (this.keyBuffer.includes('UNITY')) {
+            this.showHUD("⚡ UNITY ENGINE: TURBO DASH! ⚡", "#a371f7");
+            Fish.triggerDash();
+          }
+          if (this.keyBuffer.includes('C#')) {
+            this.showHUD("using System.Ocean; Fish.Swim();", "#58a6ff");
+          }
+          if (this.keyBuffer.includes('GAME')) {
+            this.showHUD("🎮 GAME DEV MODE INITIALIZED 🎮", "#3fb950");
+            this.triggerBinaryOcean();
+          }
+          if (this.keyBuffer.includes('CODE')) {
+            this.showHUD("while(alive) { fish.feed(); }", "#79c0ff");
+          }
+          if (this.keyBuffer.includes('DEV')) {
+            this.showHUD("Developed with Pure SVG + Vanilla JS", "#e3b341");
+          }
+          if (this.keyBuffer.includes('FISH')) {
+            this.showHUD("><(((º> ASCII OCEAN V2.1 <º)))><", "#58a6ff");
+          }
+          if (this.keyBuffer.includes('HELLO')) {
+            this.showHUD("Hello World, Developer!", "#79c0ff");
+          }
+        });
+      },
+
+      spawnBit(char) {
+        const bit = this.binaryPool.find(b => !b.active);
+        if (!bit) return;
+        bit.active = true;
+        bit.x = Math.random() * WIDTH;
+        bit.y = 20;
+        bit.speed = 1.4 + Math.random() * 2.2;
+        bit.el.textContent = char;
+        bit.el.style.display = 'block';
+      },
+
+      triggerBinaryOcean() {
+        if (this.binaryActive) return;
+        this.binaryActive = true;
+        this.showHUD("01001111 01000011 01000101 01000001 01001110", "#3fb950");
+        for (let i = 0; i < 25; i++) this.spawnBit(Math.random() > 0.5 ? '1' : '0');
+        setTimeout(() => { this.binaryActive = false; }, 6000);
+      },
+
+      showHUD(text, color = '#58a6ff') {
+        hudBanner.textContent = text;
+        hudBanner.setAttribute('fill', color);
+        hudBanner.style.opacity = '1';
+        setTimeout(() => { hudBanner.style.opacity = '0'; }, 3200);
+      },
+
+      update() {
+        for (let b of this.binaryPool) {
+          if (!b.active) continue;
+          b.y += b.speed;
+          b.el.setAttribute('x', b.x);
+          b.el.setAttribute('y', b.y);
+          if (b.y > HEIGHT - 20) {
+            b.active = false;
+            b.el.style.display = 'none';
+          }
+        }
+      }
+    };
+
+    const Input = {
+      mouse: { x: -500, y: -500, inside: false },
+      lastTapTime: 0,
+      ripple: { active: false, r: 0, maxR: 45, x: 0, y: 0 },
+
+      getCoords(clientX, clientY) {
+        const pt = svg.createSVGPoint();
+        pt.x = clientX;
+        pt.y = clientY;
+        return pt.matrixTransform(svg.getScreenCTM().inverse());
+      },
+
+      triggerWaterRipple(x, y) {
+        this.ripple.x = x;
+        this.ripple.y = y;
+        this.ripple.r = 4;
+        this.ripple.active = true;
+        waterRipple.setAttribute('cx', x);
+        waterRipple.setAttribute('cy', y);
+      },
+
+      updateRipple() {
+        if (!this.ripple.active) return;
+        this.ripple.r += 2.2;
+        waterRipple.setAttribute('rx', this.ripple.r * 1.6);
+        waterRipple.setAttribute('ry', this.ripple.r * 0.8);
+        waterRipple.style.opacity = Math.max(0, 0.8 - (this.ripple.r / this.ripple.maxR));
+
+        if (this.ripple.r >= this.ripple.maxR) {
+          this.ripple.active = false;
+          waterRipple.style.opacity = '0';
+        }
+      },
+
+      init() {
+        svg.addEventListener('mousemove', (e) => {
+          const p = this.getCoords(e.clientX, e.clientY);
+          this.mouse.x = p.x;
+          this.mouse.y = p.y;
+          this.mouse.inside = true;
+        });
+
+        svg.addEventListener('mouseleave', () => {
+          this.mouse.inside = false;
+          this.mouse.x = -500;
+          this.mouse.y = -500;
+        });
+
+        svg.addEventListener('click', (e) => {
+          const p = this.getCoords(e.clientX, e.clientY);
+          FoodSystem.spawn(p.x, p.y);
+          this.triggerWaterRipple(p.x, p.y);
+        });
+
+        svg.addEventListener('dblclick', () => {
+          Fish.triggerDash();
+        });
+
+        svg.addEventListener('touchstart', (e) => {
+          e.preventDefault();
+          const t = e.touches[0];
+          const p = this.getCoords(t.clientX, t.clientY);
+          this.mouse.x = p.x;
+          this.mouse.y = p.y;
+          this.mouse.inside = true;
+
+          const now = Date.now();
+          if (now - this.lastTapTime < 300) {
+            Fish.triggerDash();
+          } else {
+            FoodSystem.spawn(p.x, p.y);
+            this.triggerWaterRipple(p.x, p.y);
+          }
+          this.lastTapTime = now;
+        }, { passive: false });
+
+        svg.addEventListener('touchmove', (e) => {
+          const t = e.touches[0];
+          const p = this.getCoords(t.clientX, t.clientY);
+          this.mouse.x = p.x;
+          this.mouse.y = p.y;
+        }, { passive: true });
+
+        svg.addEventListener('touchend', () => {
+          this.mouse.inside = false;
+          this.mouse.x = -500;
+          this.mouse.y = -500;
+        });
+      }
+    };
+
+    OceanEnv.init();
+    BubblePool.init();
+    TrailPool.init();
+    FoodSystem.init();
+    EasterEggs.init();
+    Input.init();
+    Fish.init();
+
+    function mainLoop(time) {
+      const now = performance.now();
+
+      OceanEnv.update(time);
+      BubblePool.update();
+      TrailPool.update();
+      FoodSystem.update(now);
+      Fish.update(Input.mouse);
+      EasterEggs.update();
+      Input.updateRipple();
+
+      Fish.render();
+
+      requestAnimationFrame(mainLoop);
+    }
+
+    requestAnimationFrame(mainLoop);
+  })();
+  ]]>
+  </script>
+</svg>
+
+</body>
+</html>
